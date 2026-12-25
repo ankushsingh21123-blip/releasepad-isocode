@@ -3,6 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "scripts": {
+    "pages": "vite build --mode pages --base ./ --outDir ../docs",
     "build": "vite build --outDir ../static",
     "test": "vitest run",
     "dev": "vite --host 127.0.0.1"

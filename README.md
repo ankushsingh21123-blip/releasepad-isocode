@@ -4,7 +4,9 @@ Original AI-assisted synthetic release-readiness workspace prepared for an end-t
 
 ## Status
 
-Local implementation and tests pass. **Not deployed.** No remote persistence or production runtime claim. Do not use a serverless `/tmp` SQLite file as durable storage. Hosting and a fresh hosted browser verification remain required before using this project in an internship application.
+[Open the interactive browser demo](https://ankushsingh21123-blip.github.io/releasepad-isocode/). Create a demo workspace, add a candidate and pass all three checks with fictional evidence. Save a snapshot, reload, then add a second candidate to compare statuses.
+
+The Pages build uses browser storage and three fixed checks. Its saved examples are editable through your browser and are unsuitable for records of real releases. Use `npm run pages` to rebuild it. The standard `npm run build` uses the FastAPI backend. Database persistence and process restart were tested locally. The server still requires a dedicated persistent volume for hosting. No shared database is attached to the Pages site.
 
 ## What is new
 
@@ -35,7 +37,7 @@ npx playwright install chromium
 npx playwright test
 ```
 
-15 FastAPI/SQLite tests, 6 actual React component tests and 3 browser scenarios pass locally. Browser checks cover evidence completion, readiness snapshot, digest readback, reload persistence, candidate comparison, expired-session and offline recovery, and screenshots/no overflow at 1280, 390 and 320 CSS pixels. Desktop/mobile actual pixels inspected. Build passes. The local API tests are not a substitute for hosted persistence/runtime tests.
+18 FastAPI/SQLite tests, 6 actual React component tests and 3 browser scenarios pass locally. Browser checks cover evidence completion, readiness snapshot, digest readback, reload persistence, candidate comparison, expired-session and offline recovery, and screenshots/no overflow at 1280, 390 and 320 CSS pixels. Desktop/mobile actual pixels inspected. Build passes. The local API tests are not a substitute for hosted persistence/runtime tests.
 
 ## Limits
 

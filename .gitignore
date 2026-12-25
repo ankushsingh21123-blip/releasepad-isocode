@@ -5,3 +5,6 @@ static/
 __pycache__/
 .pytest_cache/
 test-results/
+.venv/
+npm-install.log
+evidence/

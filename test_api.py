@@ -29,4 +29,22 @@ class ReleaseTest(unittest.TestCase):
   r=self.c.post('/api/candidates/'+self.v['id']+'/checks',headers=self.h,json={'title':'Optional copy review','category':'docs','critical':False,'version':self.v['version']});self.assertEqual(r.status_code,201);self.assertEqual(len(r.json()['candidate']['checks']),4)
  def test_cross_origin(self):self.assertEqual(self.c.post('/api/workspaces',headers={'Origin':'https://other.test'}).status_code,403)
  def test_body_limit(self):self.assertEqual(self.c.post('/api/candidates',headers=self.h,json={'title':'x'*34000}).status_code,413)
+ def test_ambiguous_check_rejected_without_bumping_version(self):
+  path='/api/candidates/'+self.v['id']
+  row=self.v['checks'][0]
+  payload={'title':'  '+row['title'].upper()+' ', 'category':row['category'], 'critical':False, 'version':1}
+  response=self.c.post(path+'/checks',headers=self.h,json=payload)
+  self.assertEqual(response.status_code,409)
+  self.assertEqual(self.c.get(path,headers=self.h).json()['candidate'],self.v)
+  payload['category']='security'
+  self.assertEqual(self.c.post(path+'/checks',headers=self.h,json=payload).status_code,201)
+ def test_version_requires_integer(self):
+  for version in (True,'1',1.0):
+   with self.subTest(version=version):
+    self.assertEqual(self.update(self.v['checks'][0],version=version).status_code,422)
+ def test_expired_workspace_rejected_before_next_signup(self):
+  from api.main import db
+  with db() as c:
+   c.execute('UPDATE workspaces SET created=? WHERE id=?',('2000-01-01T00:00:00+00:00',self.w))
+  self.assertEqual(self.c.get('/api/candidates',headers=self.h).status_code,401)
 if __name__=='__main__':unittest.main()

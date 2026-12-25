@@ -31,10 +31,13 @@ async def safety(request:Request,call_next):
   if len(await request.body())>32768:return JSONResponse({'detail':'Request too large'},413)
  response=await call_next(request);response.headers['Cache-Control']='no-store';response.headers['X-Content-Type-Options']='nosniff';return response
 
+def expiry_cutoff():
+ return (datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(days=7)).isoformat()
+
 def workspace(x_workspace:str=Header(default='')):
  if not re.fullmatch('[a-f0-9]{32}',x_workspace):raise HTTPException(401,'Start a new demo workspace')
  with db() as c:
-  if not c.execute('SELECT id FROM workspaces WHERE id=?',(x_workspace,)).fetchone():raise HTTPException(401,'This workspace expired')
+  if not c.execute('SELECT id FROM workspaces WHERE id=? AND created>=?',(x_workspace,expiry_cutoff())).fetchone():raise HTTPException(401,'This workspace expired')
  return x_workspace
 class CandidateIn(BaseModel):
  model_config=ConfigDict(extra='forbid')
@@ -44,15 +47,15 @@ class CheckIn(BaseModel):
  title:str=Field(min_length=3,max_length=100)
  category:Literal['tests','docs','rollback','security']
  critical:bool=True
- version:int=Field(ge=1)
+ version:int=Field(ge=1,strict=True)
 class UpdateIn(BaseModel):
  model_config=ConfigDict(extra='forbid')
  status:Literal['pending','pass','fail','waived']
  reference:str=Field(default='',max_length=180)
- version:int=Field(ge=1)
+ version:int=Field(ge=1,strict=True)
 class VersionIn(BaseModel):
  model_config=ConfigDict(extra='forbid')
- version:int=Field(ge=1)
+ version:int=Field(ge=1,strict=True)
 def owned(c,cid,w):
  row=c.execute('SELECT * FROM candidates WHERE id=? AND workspace=?',(cid,w)).fetchone()
  if not row:raise HTTPException(404,'Release candidate not found in this workspace')
@@ -72,7 +75,7 @@ def health():
 def create_workspace():
  token=secrets.token_hex(16)
  with db() as c:
-  cutoff=(datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(days=7)).isoformat()
+  cutoff=expiry_cutoff()
   for table in ['checks','snapshots']:c.execute(f'DELETE FROM {table} WHERE candidate IN (SELECT id FROM candidates WHERE workspace IN (SELECT id FROM workspaces WHERE created<?))',(cutoff,))
   c.execute('DELETE FROM candidates WHERE workspace IN (SELECT id FROM workspaces WHERE created<?)',(cutoff,));c.execute('DELETE FROM workspaces WHERE created<?',(cutoff,))
   if c.execute('SELECT count(*) FROM workspaces').fetchone()[0]>=100:raise HTTPException(503,'Demo capacity reached')
@@ -87,6 +90,7 @@ def add_candidate(d:CandidateIn,w=Depends(workspace)):
  if len(title)<3:raise HTTPException(422,'Enter a meaningful candidate title')
  cid=secrets.token_hex(8)
  with db() as c:
+  c.execute('BEGIN IMMEDIATE')
   if c.execute('SELECT count(*) FROM candidates WHERE workspace=?',(w,)).fetchone()[0]>=20:raise HTTPException(429,'Demo limit: 20 candidates')
   c.execute('INSERT INTO candidates VALUES(?,?,?,?,?)',(cid,w,title,1,now()))
   for name,cat in [('Regression tests pass','tests'),('Rollback steps documented','rollback'),('Release notes reviewed','docs')]:c.execute('INSERT INTO checks VALUES(?,?,?,?,?,?,?,?)',(secrets.token_hex(8),cid,name,cat,'pending','',1,now()))
@@ -99,6 +103,10 @@ def add_check(cid:str,d:CheckIn,w=Depends(workspace)):
  with db() as c:
   c.execute('BEGIN IMMEDIATE');row=owned(c,cid,w);check_version(row,d.version)
   if len(d.title.strip())<3:raise HTTPException(422,'Enter a meaningful check title')
+  # Comparisons identify a check by its category and case-insensitive title.
+  matches=c.execute('SELECT title FROM checks WHERE candidate=? AND category=?',(cid,d.category))
+  if any(r['title'].casefold()==d.title.strip().casefold() for r in matches):
+   raise HTTPException(409,'This category already has a check with that title')
   if c.execute('SELECT count(*) FROM checks WHERE candidate=?',(cid,)).fetchone()[0]>=40:raise HTTPException(429,'Demo limit: 40 checks')
   c.execute('INSERT INTO checks VALUES(?,?,?,?,?,?,?,?)',(secrets.token_hex(8),cid,d.title.strip(),d.category,'pending','',int(d.critical),now()));c.execute('UPDATE candidates SET version=version+1 WHERE id=?',(cid,));return {'candidate':view(c,owned(c,cid,w))}
 @app.patch('/api/candidates/{cid}/checks/{check_id}')
@@ -127,7 +135,9 @@ def get_snapshot(cid:str,sid:str,w=Depends(workspace)):
 @app.get('/api/compare')
 def compare(left:str,right:str,w=Depends(workspace)):
  with db() as c:
-  a=view(c,owned(c,left,w));b=view(c,owned(c,right,w));key=lambda x:(x['category'],x['title'].lower());ma={key(x):x for x in a['checks']};mb={key(x):x for x in b['checks']}
+  a=view(c,owned(c,left,w));b=view(c,owned(c,right,w));key=lambda x:(x['category'],x['title'].casefold());ma={key(x):x for x in a['checks']};mb={key(x):x for x in b['checks']}
+  if len(ma)!=len(a['checks']) or len(mb)!=len(b['checks']):
+   raise HTTPException(409,'Cannot compare candidates containing duplicate checks')
   changes=[{'category':k[0],'title':(mb.get(k) or ma[k])['title'],'before':ma.get(k,{}).get('status','absent'),'after':mb.get(k,{}).get('status','absent')} for k in sorted(ma.keys()|mb.keys()) if ma.get(k,{}).get('status')!=mb.get(k,{}).get('status')]
   return {'left':a['title'],'right':b['title'],'changes':changes}
 @app.get('/{path:path}')
